@@ -16,14 +16,14 @@ setup(
     description="Properly interpret, decrypt, and replay pcap files",
     install_requires=[
         "dpkt>=1.9.2",
-        "tlslite-ng==0.7.6",
+        "tlslite-ng==0.8.2",
         "click",
         "brotli==1.0.7",
         "future",
     ],
     extras_require={
         "mitmproxy": [
-            "mitmproxy==4.0.4",
+            "mitmproxy==12.1.1",
         ],
         "dev": [
             "mock==2.0.0",
