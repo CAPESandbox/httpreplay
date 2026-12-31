@@ -123,7 +123,9 @@ content_encodings = {
 }
 
 def bytes_to_str(b):
-    """ Return the string representation of the bytes-like object"""
+    """Return one code point per byte, including embedded NULs."""
+    if type(b) in (bytes, bytearray):
+        return b.decode("latin-1")
     try:
         string = []
         for c in b:

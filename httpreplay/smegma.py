@@ -539,19 +539,25 @@ class TLSStream(Protocol):
         self.state = "client"
         return True
 
+    @staticmethod
+    def _consume_change_cipher_spec(records):
+        count = 0
+        try:
+            for count, record in enumerate(records, 1):
+                if record.type == 20:
+                    return True
+        finally:
+            del records[:count]
+
     def state_client(self, s, ts):
-        # Wait for the "Change Cipher Spec" record.
-        while self.sent:
-            if self.sent.pop(0).type == 20:
-                self.state = "server"
-                return True
+        if self._consume_change_cipher_spec(self.sent):
+            self.state = "server"
+            return True
 
     def state_server(self, s, ts):
-        # Wait for the "Change Cipher Spec" record.
-        while self.recv:
-            if self.recv.pop(0).type == 20:
-                self.state = "decrypt"
-                return True
+        if self._consume_change_cipher_spec(self.recv):
+            self.state = "decrypt"
+            return True
 
     def state_decrypt(self, s, ts):
         if not self.sent or not self.recv:
@@ -568,36 +574,42 @@ class TLSStream(Protocol):
 
     def state_stream(self, s, ts):
         if self.sent and self.recv:
+            # Remove each consumed prefix once, including on a decryption error.
             sent = []
-            while self.sent:
-                record = self.sent.pop(0)
-                sentdata = self.tls.decrypt_client(record.type, record.data)
-                if sentdata:
-                    if isinstance(sentdata,str):
-                        sentdata=bytes(sentdata,'utf8')
-                    if isinstance(sentdata,bytes):
-                        sent.append(sentdata)
+            count = 0
+            try:
+                for count, record in enumerate(self.sent, 1):
+                    sentdata = self.tls.decrypt_client(record.type, record.data)
+                    if sentdata:
+                        if isinstance(sentdata, str):
+                            sentdata = sentdata.encode("utf8")
+                        if isinstance(sentdata, bytes):
+                            sent.append(sentdata)
+            finally:
+                del self.sent[:count]
 
             recv = []
-            while self.recv:
-                record = self.recv.pop(0)
+            count = 0
+            try:
+                for count, record in enumerate(self.recv, 1):
+                    try:
+                        recvdata = self.tls.decrypt_server(record.type, record.data)
+                        if recvdata:
+                            if isinstance(recvdata, str):
+                                recvdata = recvdata.encode("utf8")
+                            if isinstance(recvdata, bytes):
+                                recv.append(recvdata)
 
-                try:
-                    recvdata = self.tls.decrypt_server(record.type, record.data)
-                    if recvdata:
-                        if isinstance(recvdata,str):
-                            recvdata=bytes(recvdata,'utf8')
-                        if isinstance(recvdata,bytes):
-                            recv.append(recvdata)
+                    except tlslite.errors.TLSProtocolException:
+                        log.info(
+                            "Error decrypting TLS content, perhaps something "
+                            "went wrong during the process of stitching packets "
+                            "back together in the right order (timestamp %f).",
+                            ts,
+                        )
+            finally:
+                del self.recv[:count]
 
-                except tlslite.errors.TLSProtocolException:
-                    log.info(
-                        "Error decrypting TLS content, perhaps something "
-                        "went wrong during the process of stitching packets "
-                        "back together in the right order (timestamp %f).",
-                        ts,
-                    )
-            
             if sent and not isinstance(sent[0], bytes):
                 sent = [ord(c) if len(c) != 0 else b"" for c in sent]
             if recv and not isinstance(recv[0], bytes):
@@ -621,11 +633,8 @@ class TLSStream(Protocol):
             return True
 
     def state_done(self, s, ts):
-        while self.sent:
-            self.sent.pop(0)
-
-        while self.recv:
-            self.recv.pop(0)
+        self.sent.clear()
+        self.recv.clear()
 
     states = {
         "init": state_init,
